@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cloud Life — Une vie dans les nuages</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="game-wrapper">
+    <!-- Barre de stats en haut -->
+    <header class="hud">
+      <div class="stat-group">
+        <div class="stat-pill">
+          <span class="label">Âge</span>
+          <span class="value" id="age">10 ans</span>
+        </div>
+        <div class="stat-pill stage-pill">
+          <span class="label">Palier</span>
+          <span class="value" id="stageName">Enfance</span>
+        </div>
+        <div class="stat-pill money-pill">
+          <span class="label">Argent</span>
+          <span class="value" id="money">0 €</span>
+        </div>
+      </div>
+
+      <div class="energy-box">
+        <div class="energy-header">
+          <span>Énergie</span>
+          <span id="energyText">100%</span>
+        </div>
+        <div class="energy-track">
+          <div class="energy-fill" id="energyBar"></div>
+        </div>
+      </div>
+
+      <button id="upgradeBtn" class="upgrade-btn" disabled>
+        Évoluer (100 €)
+      </button>
+    </header>
+
+    <!-- Zone de jeu -->
+    <div class="canvas-container">
+      <canvas id="gameCanvas" width="900" height="620"></canvas>
+      <div id="banner" class="banner hidden"></div>
+    </div>
+
+    <!-- Commandes -->
+    <footer class="controls">
+      <span><kbd>←</kbd> <kbd>→</kbd> ou <kbd>Q</kbd> <kbd>D</kbd> Bouger</span>
+      <span><kbd>Espace</kbd> Sauter</span>
+      <span><kbd>↑</kbd> / <kbd>Z</kbd> Prendre l'ascenseur de vent (à gauche)</span>
+      <span><kbd>E</kbd> (maintenir en bas) Travailler</span>
+    </footer>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
