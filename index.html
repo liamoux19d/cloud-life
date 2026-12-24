@@ -3,41 +3,44 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cloud Life</title>
+  <title>Cloud Life 3D</title>
   <link rel="stylesheet" href="style.css" />
+  <!-- Three.js depuis CDN -->
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
 </head>
 <body>
-  <canvas id="gameCanvas"></canvas>
+  <!-- Écran de verrouillage souris -->
+  <div id="overlay" class="overlay">
+    <div class="overlay-card">
+      <h1>Cloud Life 3D</h1>
+      <p>Village des nuages en 1ʳᵉ personne & chantier façon Minecraft</p>
+      <button id="playBtn" class="play-btn">Entrer dans le monde</button>
+      <div class="overlay-keys">
+        <span><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> / Flèches : Bouger</span>
+        <span><kbd>Espace</kbd> : Sauter</span>
+        <span><kbd>E</kbd> : Portail</span>
+        <span><kbd>Clic G</kbd> : Casser • <kbd>Clic D</kbd> : Poser</span>
+      </div>
+    </div>
+  </div>
 
-  <!-- HUD en haut -->
+  <!-- Viseur central FPS -->
+  <div id="crosshair" class="crosshair hidden">+</div>
+
+  <!-- HUD haut -->
   <header class="hud-top">
     <div class="pill-group">
-      <div class="pill">
-        <span class="label">Monde</span>
-        <span class="value" id="zoneLabel">Ciel (Nuages)</span>
-      </div>
-      <div class="pill">
-        <span class="label">Âge</span>
-        <span class="value" id="ageLabel">10 ans</span>
-      </div>
-      <div class="pill gold">
-        <span class="label">Palier</span>
-        <span class="value" id="stageLabel">Enfance</span>
-      </div>
-      <div class="pill green">
-        <span class="label">Argent</span>
-        <span class="value" id="moneyLabel">0 €</span>
-      </div>
-      <div class="pill blue">
-        <span class="label">Contrats</span>
-        <span class="value" id="xpLabel">0 / 2</span>
-      </div>
+      <div class="pill"><span class="label">Monde</span><span class="value" id="zoneLabel">Village des Nuages</span></div>
+      <div class="pill"><span class="label">Âge</span><span class="value" id="ageLabel">10 ans</span></div>
+      <div class="pill gold"><span class="label">Palier</span><span class="value" id="stageLabel">Enfance</span></div>
+      <div class="pill green"><span class="label">Argent</span><span class="value" id="moneyLabel">45 €</span></div>
+      <div class="pill blue"><span class="label">Plans</span><span class="value" id="xpLabel">0 / 3</span></div>
     </div>
 
     <div class="bars">
       <div class="bar-wrap">
         <div class="bar-head"><span>Énergie</span><span id="energyText">100%</span></div>
-        <div class="track"><div id="energyBar" class="fill energy"></div></div>
+        <div class="track"><div id="energyBar" class="fill"></div></div>
       </div>
       <button id="upgradeBtn" class="upgrade-btn" disabled>Palier suivant</button>
     </div>
@@ -46,22 +49,17 @@
   <!-- Notification centrale -->
   <div id="toast" class="toast hidden"></div>
 
-  <!-- Mini-jeu de travail (apparaît en bas) -->
-  <div id="workModal" class="work-modal hidden">
-    <div class="work-title" id="workTitle">Contrat en cours</div>
-    <div class="work-sub">Appuie sur <kbd>E</kbd> quand le curseur est dans la zone verte !</div>
-    <div class="timing-bar">
-      <div class="timing-zone" id="timingZone"></div>
-      <div class="timing-cursor" id="timingCursor"></div>
-    </div>
-    <div class="work-progress" id="workProgress">Réussites : 0 / 3</div>
+  <!-- Hotbar Minecraft (en bas quand on est au chantier) -->
+  <div id="hotbar" class="hotbar hidden">
+    <div class="slot active" data-mat="wood"><kbd>1</kbd> Bois (+5€)</div>
+    <div class="slot" data-mat="stone"><kbd>2</kbd> Pierre (+7€)</div>
+    <div class="slot" data-mat="brick"><kbd>3</kbd> Brique (+10€)</div>
+    <div class="slot" data-mat="glass"><kbd>4</kbd> Verre (+12€)</div>
   </div>
 
-  <!-- Barre d'infos en bas -->
+  <!-- HUD bas -->
   <footer class="hud-bottom">
-    <span><kbd>←</kbd> <kbd>→</kbd> / <kbd>Q</kbd> <kbd>D</kbd> Bouger</span>
-    <span><kbd>Espace</kbd> Sauter</span>
-    <span><kbd>E</kbd> Interagir / Travailler / Portail</span>
+    <span id="promptText">Approche-toi du portail bleu et appuie sur [E] pour descendre</span>
     <span id="dayClock">Jour 1 • 08:00</span>
   </footer>
 
