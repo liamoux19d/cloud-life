@@ -1,14 +1,7 @@
-const canvas = document.getElementById('gameCanvas');
-const ctx = canvas.getContext('2d');
-
-function resize() {
-  canvas.width = window.innerWidth;
-  canvas.height = window.innerHeight;
-}
-window.addEventListener('resize', resize);
-resize();
-
-// UI
+// --- UI ---
+const overlay = document.getElementById('overlay');
+const playBtn = document.getElementById('playBtn');
+const crosshair = document.getElementById('crosshair');
 const zoneLabel = document.getElementById('zoneLabel');
 const ageLabel = document.getElementById('ageLabel');
 const stageLabel = document.getElementById('stageLabel');
@@ -18,170 +11,357 @@ const energyText = document.getElementById('energyText');
 const energyBar = document.getElementById('energyBar');
 const upgradeBtn = document.getElementById('upgradeBtn');
 const toastEl = document.getElementById('toast');
+const hotbarEl = document.getElementById('hotbar');
+const promptText = document.getElementById('promptText');
 const dayClock = document.getElementById('dayClock');
 
-// Mini-jeu UI
-const workModal = document.getElementById('workModal');
-const workTitle = document.getElementById('workTitle');
-const timingZoneEl = document.getElementById('timingZone');
-const timingCursorEl = document.getElementById('timingCursor');
-const workProgressEl = document.getElementById('workProgress');
-
-// Paliers d'âge (plus exigeants : argent + contrats)
+// --- État du jeu ---
 const tiers = [
-  { name: 'Enfance', age: 10, cost: 180, xpReq: 2, pay: 95, shirt: '#38bdf8', h: 36 },
-  { name: 'Étudiant', age: 20, cost: 450, xpReq: 5, pay: 150, shirt: '#fb7185', h: 42 },
-  { name: 'Carrière', age: 35, cost: 900, xpReq: 9, pay: 240, shirt: '#34d399', h: 46 },
-  { name: 'Famille', age: 50, cost: 1600, xpReq: 14, pay: 360, shirt: '#a78bfa', h: 46 },
-  { name: 'Sagesse', age: 75, cost: 0, xpReq: 0, pay: 520, shirt: '#fde047', h: 44 }
+  { name: 'Enfance', age: 10, cost: 220, plansReq: 3, ticket: 12 },
+  { name: 'Étudiant', age: 20, cost: 550, plansReq: 8, ticket: 25 },
+  { name: 'Carrière', age: 35, cost: 1100, plansReq: 15, ticket: 45 },
+  { name: 'Famille', age: 50, cost: 2200, plansReq: 25, ticket: 70 },
+  { name: 'Sagesse', age: 75, cost: 0, plansReq: 0, ticket: 100 }
 ];
 
-// État global
-let zone = 'sky'; // 'sky' ou 'city'
-let money = 0;
-let contractsDone = 0;
+const materials = {
+  wood: { color: 0x92400e, cost: 2, pay: 5 },
+  stone: { color: 0x64748b, cost: 3, pay: 7 },
+  brick: { color: 0xb91c1c, cost: 4, pay: 10 },
+  glass: { color: 0x7dd3fc, cost: 5, pay: 12, transparent: true }
+};
+
+let zone = 'sky'; // 'sky' ou 'build'
+let money = 45;
+let plansDone = 0;
 let energy = 100;
 let tier = 0;
 let day = 1;
 let minutes = 8 * 60;
+let selectedMat = 'wood';
 let toastTimer = 0;
 
-// Joueur & caméra
-const player = {
-  x: 240,
-  y: 300,
-  w: 28,
-  h: tiers[0].h,
-  vx: 0,
-  vy: 0,
-  speed: 5.5,
-  jump: -12.5,
-  gravity: 0.52,
-  onGround: false,
-  facing: 1
-};
-let camX = 0;
+// --- Three.js Setup ---
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x38bdf8);
+scene.fog = new THREE.Fog(0x7dd3fc, 22, 95);
 
-// Mondes
-const SKY_WORLD_W = 1600;
-const CITY_WORLD_W = 1800;
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 200);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
 
-const skyPlatforms = [
-  { x: 60, y: 460, w: 320, name: 'Cabane de départ' },
-  { x: 470, y: 400, w: 280, name: 'Terrasse des rêves' },
-  { x: 840, y: 340, w: 280, name: 'Atelier céleste' },
-  { x: 1200, y: 420, w: 320, name: 'Portail de Descente' }
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Lumières
+const ambient = new THREE.AmbientLight(0xffffff, 0.65);
+scene.add(ambient);
+const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+sun.position.set(18, 36, 16);
+scene.add(sun);
+
+// Groupes de mondes
+const skyWorld = new THREE.Group();
+const buildWorld = new THREE.Group();
+buildWorld.visible = false;
+scene.add(skyWorld);
+scene.add(buildWorld);
+
+// --- Monde 1 : Village des Nuages 3D ---
+function addBox(parent, w, h, d, x, y, z, color, opts = {}) {
+  const mat = new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.75,
+    transparent: !!opts.transparent,
+    opacity: opts.opacity ?? 1
+  });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  parent.add(mesh);
+  return mesh;
+}
+
+// Grande île principale en nuage
+addBox(skyWorld, 34, 2, 34, 0, -1, 0, 0xf8fafc);
+addBox(skyWorld, 28, 2, 28, 0, -2.8, 0, 0xe2e8f0);
+// Nuages décoratifs autour
+for (let i = 0; i < 14; i++) {
+  const ang = (i / 14) * Math.PI * 2;
+  const dist = 26 + (i % 3) * 7;
+  addBox(skyWorld, 8 + (i % 3) * 2, 2.2, 6 + (i % 2) * 3, Math.cos(ang) * dist, -2 + (i % 4), Math.sin(ang) * dist, 0xffffff);
+}
+
+// Maisons du village
+function addHouse(x, z, wallColor, roofColor) {
+  addBox(skyWorld, 5, 3.2, 5, x, 1.6, z, wallColor);
+  const roof = new THREE.Mesh(
+    new THREE.ConeGeometry(4.2, 2.4, 4),
+    new THREE.MeshStandardMaterial({ color: roofColor })
+  );
+  roof.position.set(x, 4.4, z);
+  roof.rotation.y = Math.PI / 4;
+  skyWorld.add(roof);
+  addBox(skyWorld, 1, 1.8, 0.2, x, 0.9, z + 2.52, 0x78350f);
+  addBox(skyWorld, 1, 0.9, 0.2, x - 1.5, 1.8, z + 2.52, 0xfef08a);
+  addBox(skyWorld, 1, 0.9, 0.2, x + 1.5, 1.8, z + 2.52, 0xfef08a);
+}
+addHouse(-8, -7, 0xfef3c7, 0xdc2626);
+addHouse(7, -8, 0xdbeafe, 0x2563eb);
+addHouse(-9, 8, 0xdcfce7, 0x16a34a);
+
+// Arbres du parc
+function addTree(x, z) {
+  addBox(skyWorld, 0.7, 2.4, 0.7, x, 1.2, z, 0x78350f);
+  addBox(skyWorld, 2.4, 2.2, 2.4, x, 3.2, z, 0x22c55e);
+}
+addTree(0, -10);
+addTree(-3, 9);
+addTree(11, 2);
+
+// Portail de descente (en 3D)
+const skyPortal = addBox(skyWorld, 3.2, 4.2, 0.5, 11, 2.1, 10, 0x0284c7, { transparent: true, opacity: 0.78 });
+
+// Habitants 3D (enfants, parents/famille, adultes)
+const npcs = [];
+function createNpc(x, z, scale, shirtColor, speed) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(0.8 * scale, 1.2 * scale, 0.5 * scale),
+    new THREE.MeshStandardMaterial({ color: shirtColor })
+  );
+  body.position.y = 0.6 * scale;
+  const head = new THREE.Mesh(
+    new THREE.BoxGeometry(0.6 * scale, 0.6 * scale, 0.6 * scale),
+    new THREE.MeshStandardMaterial({ color: 0xfde68a })
+  );
+  head.position.y = 1.5 * scale;
+  g.add(body, head);
+  g.position.set(x, 0, z);
+  skyWorld.add(g);
+  npcs.push({ group: g, baseZ: z, dir: 1, speed, range: 4 + Math.random() * 4 });
+}
+createNpc(-3, -2, 0.72, 0xf43f5e, 0.045); // enfant
+createNpc(2, 1, 0.72, 0x22c55e, 0.05);   // enfant
+createNpc(-6, -1, 1.0, 0x3b82f6, 0.025); // parent
+createNpc(-5, 0, 0.96, 0xec4899, 0.022); // parent
+createNpc(4, -3, 1.0, 0x6366f1, 0.028);  // adulte
+
+// --- Monde 2 : Chantier 3D Minecraft ---
+addBox(buildWorld, 30, 1, 30, 0, -0.5, 0, 0x334155);
+const buildPortal = addBox(buildWorld, 3.2, 4.2, 0.5, -10, 2.1, 10, 0xf59e0b, { transparent: true, opacity: 0.8 });
+
+const raycaster = new THREE.Raycaster();
+const placedBlocks = []; // { mesh, x, y, z, mat }
+const blueprintGhosts = []; // { mesh, x, y, z, mat }
+
+const blueprints = [
+  [
+    [0, 0, -4, 'wood'], [1, 0, -4, 'wood'], [2, 0, -4, 'wood'], [3, 0, -4, 'wood'],
+    [0, 1, -4, 'wood'], [1, 1, -4, 'glass'], [2, 1, -4, 'glass'], [3, 1, -4, 'wood'],
+    [0, 2, -4, 'brick'], [1, 2, -4, 'brick'], [2, 2, -4, 'brick'], [3, 2, -4, 'brick']
+  ],
+  [
+    [-1, 0, -5, 'stone'], [0, 0, -5, 'stone'], [1, 0, -5, 'stone'], [2, 0, -5, 'stone'], [3, 0, -5, 'stone'],
+    [-1, 1, -5, 'brick'], [0, 1, -5, 'glass'], [1, 1, -5, 'brick'], [2, 1, -5, 'glass'], [3, 1, -5, 'brick']
+  ]
 ];
 
-const cityStations = [
-  { x: 430, name: 'Livraison Express', costE: 16, mult: 1.0, hits: 3 },
-  { x: 900, name: 'Chantier Urbain', costE: 24, mult: 1.45, hits: 4 },
-  { x: 1360, name: 'Bureau / Tech', costE: 30, mult: 1.9, hits: 4 }
-];
+function clearBuildScene() {
+  for (const b of placedBlocks) buildWorld.remove(b.mesh);
+  for (const g of blueprintGhosts) buildWorld.remove(g.mesh);
+  placedBlocks.length = 0;
+  blueprintGhosts.length = 0;
+}
 
-const SKY_PORTAL_X = 1350;
-const CITY_PORTAL_X = 140;
+function loadBlueprint() {
+  clearBuildScene();
+  const plan = blueprints[Math.floor(Math.random() * blueprints.length)];
+  for (const [x, y, z, mat] of plan) {
+    const m = materials[mat];
+    const ghost = new THREE.Mesh(
+      new THREE.BoxGeometry(0.96, 0.96, 0.96),
+      new THREE.MeshBasicMaterial({ color: m.color, transparent: true, opacity: 0.28, wireframe: false })
+    );
+    ghost.position.set(x, y + 0.5, z);
+    buildWorld.add(ghost);
+    blueprintGhosts.push({ mesh: ghost, x, y, z, mat });
+  }
+}
 
-// Mini-jeu state
-const mini = {
-  active: false,
-  station: null,
-  cursor: 0,
-  dir: 1,
-  speed: 1.8,
-  zoneStart: 35,
-  zoneWidth: 26,
-  hits: 0,
-  needed: 3
-};
+function checkBlueprintComplete() {
+  let ok = 0;
+  for (const g of blueprintGhosts) {
+    if (placedBlocks.some(b => b.x === g.x && b.y === g.y && b.z === g.z && b.mat === g.mat)) ok++;
+  }
+  if (blueprintGhosts.length > 0 && ok === blueprintGhosts.length) {
+    const bonus = 40 + tier * 15;
+    money += bonus;
+    plansDone++;
+    showToast(`Plan 3D terminé ! Bonus +${bonus} € (+1 plan)`);
+    loadBlueprint();
+    updateUI();
+  }
+}
 
-// Entrées
+// --- Contrôles FPS ---
+const player = { x: 0, y: 1.7, z: 6, vy: 0, yaw: 0, pitch: 0, onGround: true };
+let locked = false;
 const keys = {};
-let eJustPressed = false;
+
+playBtn.addEventListener('click', () => {
+  renderer.domElement.requestPointerLock();
+});
+
+document.addEventListener('pointerlockchange', () => {
+  locked = document.pointerLockElement === renderer.domElement;
+  overlay.classList.toggle('hidden', locked);
+  crosshair.classList.toggle('hidden', !locked);
+});
+
+document.addEventListener('mousemove', (e) => {
+  if (!locked) return;
+  player.yaw -= e.movementX * 0.0022;
+  player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - e.movementY * 0.0022));
+});
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyE' && !keys['KeyE']) eJustPressed = true;
   keys[e.code] = true;
-  if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) {
-    e.preventDefault();
+  if (e.code === 'Digit1') selectMat('wood');
+  if (e.code === 'Digit2') selectMat('stone');
+  if (e.code === 'Digit3') selectMat('brick');
+  if (e.code === 'Digit4') selectMat('glass');
+  if (e.code === 'KeyE') handleInteract();
+});
+window.addEventListener('keyup', (e) => keys[e.code] = false);
+
+function selectMat(mat) {
+  selectedMat = mat;
+  document.querySelectorAll('.slot').forEach(s => {
+    s.classList.toggle('active', s.dataset.mat === mat);
+  });
+}
+
+// Clics Minecraft (gauche casser / droit poser)
+window.addEventListener('contextmenu', e => e.preventDefault());
+window.addEventListener('mousedown', (e) => {
+  if (!locked || zone !== 'build') return;
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+
+  if (e.button === 0) {
+    // Casser un bloc posé
+    const hits = raycaster.intersectObjects(placedBlocks.map(b => b.mesh));
+    if (hits.length > 0 && hits[0].distance < 10) {
+      const idx = placedBlocks.findIndex(b => b.mesh === hits[0].object);
+      if (idx !== -1) {
+        buildWorld.remove(placedBlocks[idx].mesh);
+        placedBlocks.splice(idx, 1);
+        energy = Math.max(0, energy - 1.5);
+        updateUI();
+      }
+    }
+  } else if (e.button === 2) {
+    // Poser un bloc sur un fantôme ou sur le sol
+    const ghostMeshes = blueprintGhosts.map(g => g.mesh);
+    const hits = raycaster.intersectObjects(ghostMeshes);
+    if (hits.length > 0 && hits[0].distance < 12) {
+      const target = blueprintGhosts.find(g => g.mesh === hits[0].object);
+      if (target && !placedBlocks.some(b => b.x === target.x && b.y === target.y && b.z === target.z)) {
+        const m = materials[selectedMat];
+        if (energy < m.cost) {
+          showToast('Pas assez d’énergie ! Remonte au village.');
+          return;
+        }
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(1, 1, 1),
+          new THREE.MeshStandardMaterial({ color: m.color, transparent: !!m.transparent, opacity: m.transparent ? 0.72 : 1 })
+        );
+        mesh.position.set(target.x, target.y + 0.5, target.z);
+        buildWorld.add(mesh);
+        placedBlocks.push({ mesh, x: target.x, y: target.y, z: target.z, mat: selectedMat });
+        energy = Math.max(0, energy - m.cost);
+        if (selectedMat === target.mat) {
+          money += m.pay;
+          showToast(`+${m.pay} € (bon bloc !)`);
+        }
+        checkBlueprintComplete();
+        updateUI();
+      }
+    }
   }
 });
-window.addEventListener('keyup', (e) => {
-  keys[e.code] = false;
-});
 
-function showToast(msg) {
-  toastEl.textContent = msg;
-  toastEl.classList.remove('hidden');
-  toastTimer = 180;
+// Portails
+function handleInteract() {
+  if (zone === 'sky') {
+    const dist = Math.hypot(player.x - skyPortal.position.x, player.z - skyPortal.position.z);
+    if (dist < 4.5) {
+      const hour = (minutes / 60) % 24;
+      const ticket = tiers[tier].ticket;
+      if (hour < 6 || hour >= 20) {
+        showToast('Portail fermé la nuit (06:00 - 20:00).');
+        return;
+      }
+      if (energy < 50) {
+        showToast('Trop fatigué ! Il faut au moins 50% d’énergie.');
+        return;
+      }
+      if (money < ticket) {
+        showToast(`Billet de descente : ${ticket} € nécessaires.`);
+        return;
+      }
+      money -= ticket;
+      zone = 'build';
+      skyWorld.visible = false;
+      buildWorld.visible = true;
+      hotbarEl.classList.remove('hidden');
+      scene.background = new THREE.Color(0x0f172a);
+      scene.fog = new THREE.Fog(0x1e293b, 18, 70);
+      player.x = 1.5; player.y = 1.7; player.z = 4; player.yaw = 0;
+      loadBlueprint();
+      showToast(`Descente payée (-${ticket} €). Remplis les blocs fantômes !`);
+      updateUI();
+    }
+  } else {
+    const dist = Math.hypot(player.x - buildPortal.position.x, player.z - buildPortal.position.z);
+    if (dist < 5.0) {
+      zone = 'sky';
+      skyWorld.visible = true;
+      buildWorld.visible = false;
+      hotbarEl.classList.add('hidden');
+      scene.background = new THREE.Color(0x38bdf8);
+      scene.fog = new THREE.Fog(0x7dd3fc, 22, 95);
+      player.x = 0; player.y = 1.7; player.z = 6;
+      showToast('Retour au Village des Nuages');
+      updateUI();
+    }
+  }
 }
 
 upgradeBtn.addEventListener('click', () => {
   const cur = tiers[tier];
-  if (tier < tiers.length - 1 && money >= cur.cost && contractsDone >= cur.xpReq) {
+  if (tier < tiers.length - 1 && money >= cur.cost && plansDone >= cur.plansReq) {
     money -= cur.cost;
     tier++;
     energy = 100;
-    player.h = tiers[tier].h;
     showToast(`Nouveau palier : ${tiers[tier].name} (${tiers[tier].age} ans) !`);
     updateUI();
   }
 });
 
-function startWork(station) {
-  if (energy < station.costE) {
-    showToast('Pas assez d’énergie ! Remonte te reposer sur les nuages.');
-    return;
-  }
-  mini.active = true;
-  mini.station = station;
-  mini.cursor = 0;
-  mini.dir = 1;
-  mini.hits = 0;
-  mini.needed = station.hits;
-  mini.speed = 1.6 + tier * 0.25 + station.mult * 0.35;
-  randomizeZone();
-  workTitle.textContent = station.name;
-  workProgressEl.textContent = `Réussites : 0 / ${mini.needed}`;
-  workModal.classList.remove('hidden');
-}
-
-function randomizeZone() {
-  mini.zoneWidth = Math.max(14, 28 - tier * 2.5);
-  mini.zoneStart = 12 + Math.random() * (88 - mini.zoneWidth - 12);
-  timingZoneEl.style.left = `${mini.zoneStart}%`;
-  timingZoneEl.style.width = `${mini.zoneWidth}%`;
-}
-
-function finishWork(success) {
-  const s = mini.station;
-  mini.active = false;
-  workModal.classList.add('hidden');
-  energy = Math.max(0, energy - s.costE);
-
-  if (success) {
-    const reward = Math.round(tiers[tier].pay * s.mult);
-    money += reward;
-    contractsDone++;
-    showToast(`Contrat réussi ! +${reward} € (+1 contrat)`);
-  } else {
-    showToast('Contrat raté... Tu as perdu de l’énergie.');
-  }
-
-  // Épuisement réaliste
-  if (energy <= 0 && zone === 'city') {
-    zone = 'sky';
-    player.x = 180;
-    player.y = 380;
-    energy = 45;
-    showToast('Épuisement ! Retour forcé dans les nuages.');
-  }
-  updateUI();
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.remove('hidden');
+  toastTimer = 170;
 }
 
 function updateUI() {
   const cur = tiers[tier];
-  zoneLabel.textContent = zone === 'sky' ? 'Ciel (Nuages)' : 'Ville (Travail)';
+  zoneLabel.textContent = zone === 'sky' ? 'Village des Nuages' : 'Chantier 3D';
   ageLabel.textContent = `${cur.age} ans`;
   stageLabel.textContent = cur.name;
   moneyLabel.textContent = `${Math.floor(money)} €`;
@@ -189,12 +369,12 @@ function updateUI() {
   energyBar.style.width = `${energy}%`;
 
   if (tier < tiers.length - 1) {
-    xpLabel.textContent = `${contractsDone} / ${cur.xpReq}`;
-    const ready = money >= cur.cost && contractsDone >= cur.xpReq;
-    upgradeBtn.textContent = `Vers ${tiers[tier + 1].name} (${cur.cost}€ / ${cur.xpReq}c)`;
+    xpLabel.textContent = `${plansDone} / ${cur.plansReq}`;
+    const ready = money >= cur.cost && plansDone >= cur.plansReq;
+    upgradeBtn.textContent = `Vers ${tiers[tier + 1].name} (${cur.cost}€ / ${cur.plansReq}p)`;
     upgradeBtn.disabled = !ready;
   } else {
-    xpLabel.textContent = `${contractsDone} (MAX)`;
+    xpLabel.textContent = `${plansDone} (MAX)`;
     upgradeBtn.textContent = 'Vie accomplie ✨';
     upgradeBtn.disabled = true;
   }
@@ -202,277 +382,70 @@ function updateUI() {
   const hh = String(Math.floor(minutes / 60) % 24).padStart(2, '0');
   const mm = String(Math.floor(minutes % 60)).padStart(2, '0');
   dayClock.textContent = `Jour ${day} • ${hh}:${mm}`;
+  promptText.textContent = zone === 'sky'
+    ? `Portail bleu [E] : ${cur.ticket}€ • min 50% Énergie • 06:00-20:00`
+    : 'Vise un bloc fantôme : Clic Droit pour poser • Clic Gauche pour casser • Portail orange [E]';
 }
 
-function update() {
-  // Horloge réaliste
-  minutes += 0.14;
+// --- Boucle principale ---
+function animate() {
+  requestAnimationFrame(animate);
+
+  minutes += 0.12;
   if (minutes >= 24 * 60) {
     minutes = 0;
     day++;
-    // Coût de la vie léger chaque jour
-    const upkeep = Math.min(money, 15 + tier * 15);
+    const upkeep = Math.min(money, 12 + tier * 10);
     if (upkeep > 0) {
       money -= upkeep;
       showToast(`Jour ${day} : coût de la vie -${Math.floor(upkeep)} €`);
     }
   }
+  if (toastTimer > 0 && --toastTimer === 0) toastEl.classList.add('hidden');
 
-  if (toastTimer > 0) {
-    toastTimer--;
-    if (toastTimer === 0) toastEl.classList.add('hidden');
+  // Mouvement PNJ dans le village
+  for (const n of npcs) {
+    n.group.position.z += n.speed * n.dir;
+    if (Math.abs(n.group.position.z - n.baseZ) > n.range) n.dir *= -1;
   }
 
-  // Si mini-jeu actif
-  if (mini.active) {
-    mini.cursor += mini.speed * mini.dir;
-    if (mini.cursor >= 100) { mini.cursor = 100; mini.dir = -1; }
-    if (mini.cursor <= 0) { mini.cursor = 0; mini.dir = 1; }
-    timingCursorEl.style.left = `${mini.cursor}%`;
+  if (locked) {
+    const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+    const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+    const spd = 0.14;
+    if (keys['KeyW'] || keys['KeyZ'] || keys['ArrowUp']) { player.x += forward.x * spd; player.z += forward.z * spd; }
+    if (keys['KeyS'] || keys['ArrowDown']) { player.x -= forward.x * spd; player.z -= forward.z * spd; }
+    if (keys['KeyA'] || keys['KeyQ'] || keys['ArrowLeft']) { player.x -= right.x * spd; player.z -= right.z * spd; }
+    if (keys['KeyD'] || keys['ArrowRight']) { player.x += right.x * spd; player.z += right.z * spd; }
 
-    if (eJustPressed) {
-      eJustPressed = false;
-      const inZone = mini.cursor >= mini.zoneStart && mini.cursor <= mini.zoneStart + mini.zoneWidth;
-      if (inZone) {
-        mini.hits++;
-        workProgressEl.textContent = `Réussites : ${mini.hits} / ${mini.needed}`;
-        if (mini.hits >= mini.needed) finishWork(true);
-        else randomizeZone();
-      } else {
-        finishWork(false);
-      }
+    if (keys['Space'] && player.onGround) {
+      player.vy = 0.18;
+      player.onGround = false;
     }
-    updateUI();
-    return;
   }
 
-  // Déplacement
-  const left = keys['ArrowLeft'] || keys['KeyA'] || keys['KeyQ'];
-  const right = keys['ArrowRight'] || keys['KeyD'];
-  if (left) { player.vx = -player.speed; player.facing = -1; }
-  else if (right) { player.vx = player.speed; player.facing = 1; }
-  else player.vx = 0;
-
-  if (keys['Space'] && player.onGround) {
-    player.vy = player.jump;
-    player.onGround = false;
-  }
-
-  player.vy += player.gravity;
-  player.x += player.vx;
+  // Gravité simple + repos sur le village
+  player.vy -= 0.01;
   player.y += player.vy;
-
-  const worldW = zone === 'sky' ? SKY_WORLD_W : CITY_WORLD_W;
-  if (player.x < 20) player.x = 20;
-  if (player.x + player.w > worldW - 20) player.x = worldW - 20 - player.w;
-
-  player.onGround = false;
-
-  if (zone === 'sky') {
-    // Collisions nuages
-    for (const p of skyPlatforms) {
-      if (
-        player.vy >= 0 &&
-        player.x + player.w > p.x &&
-        player.x < p.x + p.w &&
-        player.y + player.h >= p.y &&
-        player.y + player.h <= p.y + 20
-      ) {
-        player.y = p.y - player.h;
-        player.vy = 0;
-        player.onGround = true;
-        // Repos sur les nuages
-        if (energy < 100) energy = Math.min(100, energy + 0.14);
-      }
-    }
-    // Chute dans le vide = retour sur le nuage de départ
-    if (player.y > canvas.height + 100) {
-      player.x = 180;
-      player.y = 380;
-      player.vy = 0;
-    }
-    // Portail vers la ville
-    if (eJustPressed && Math.abs((player.x + player.w / 2) - SKY_PORTAL_X) < 70) {
-      zone = 'city';
-      player.x = CITY_PORTAL_X + 60;
-      player.y = canvas.height - 180;
-      player.vy = 0;
-      showToast('Arrivée dans la Ville — trouve un contrat !');
-    }
-  } else {
-    // Sol de la ville
-    const groundY = canvas.height - 90;
-    if (player.y + player.h >= groundY) {
-      player.y = groundY - player.h;
-      player.vy = 0;
-      player.onGround = true;
-    }
-    // Portail retour vers le ciel
-    if (eJustPressed && Math.abs((player.x + player.w / 2) - CITY_PORTAL_X) < 70) {
-      zone = 'sky';
-      player.x = SKY_PORTAL_X - 80;
-      player.y = 350;
-      player.vy = 0;
-      showToast('Retour dans les Nuages — repose-toi !');
-    }
-    // Stations de travail
-    if (eJustPressed) {
-      for (const s of cityStations) {
-        if (Math.abs((player.x + player.w / 2) - s.x) < 70) {
-          startWork(s);
-          break;
-        }
-      }
-    }
+  if (player.y <= 1.7) {
+    player.y = 1.7;
+    player.vy = 0;
+    player.onGround = true;
+    if (zone === 'sky' && energy < 100) energy = Math.min(100, energy + 0.08);
   }
 
-  eJustPressed = false;
+  // Limites des îles
+  player.x = Math.max(-15, Math.min(15, player.x));
+  player.z = Math.max(-15, Math.min(15, player.z));
 
-  // Caméra fluide qui suit le joueur
-  const targetCam = player.x - canvas.width / 2 + player.w / 2;
-  const maxCam = Math.max(0, worldW - canvas.width);
-  camX += (Math.max(0, Math.min(maxCam, targetCam)) - camX) * 0.1;
+  camera.position.set(player.x, player.y, player.z);
+  camera.rotation.order = 'YXZ';
+  camera.rotation.y = player.yaw;
+  camera.rotation.x = player.pitch;
 
   updateUI();
-}
-
-function drawSky() {
-  const hour = (minutes / 60) % 24;
-  const isNight = hour < 6 || hour > 20;
-
-  const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  if (isNight) {
-    g.addColorStop(0, '#020617');
-    g.addColorStop(1, '#1e3a8a');
-  } else {
-    g.addColorStop(0, '#0284c7');
-    g.addColorStop(0.55, '#7dd3fc');
-    g.addColorStop(1, '#e0f2fe');
-  }
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.save();
-  ctx.translate(-camX, 0);
-
-  // Nuages plateformes
-  for (const p of skyPlatforms) {
-    ctx.fillStyle = 'rgba(0,0,0,0.12)';
-    ctx.beginPath();
-    ctx.roundRect(p.x + 6, p.y + 8, p.w, 34, 20);
-    ctx.fill();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.roundRect(p.x, p.y, p.w, 34, 20);
-    ctx.fill();
-
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 13px system-ui, sans-serif';
-    ctx.fillText(p.name, p.x + 18, p.y + 22);
-  }
-
-  // Portail de descente
-  const py = 420;
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
-  ctx.beginPath();
-  ctx.ellipse(SKY_PORTAL_X, py - 48, 36, 54, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#0284c7';
-  ctx.lineWidth = 4;
-  ctx.stroke();
-
-  ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 13px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('[E] Descendre en ville', SKY_PORTAL_X, py - 114);
-  ctx.textAlign = 'left';
-
-  drawPlayer();
-  ctx.restore();
-}
-
-function drawCity() {
-  const groundY = canvas.height - 90;
-
-  const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  g.addColorStop(0, '#0f172a');
-  g.addColorStop(1, '#334155');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.save();
-  ctx.translate(-camX, 0);
-
-  // Sol
-  ctx.fillStyle = '#020617';
-  ctx.fillRect(0, groundY, CITY_WORLD_W, 120);
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(0, groundY, CITY_WORLD_W, 3);
-
-  // Portail retour ciel
-  ctx.fillStyle = 'rgba(253, 224, 71, 0.22)';
-  ctx.beginPath();
-  ctx.ellipse(CITY_PORTAL_X, groundY - 52, 34, 52, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#fde047';
-  ctx.lineWidth = 4;
-  ctx.stroke();
-
-  ctx.fillStyle = '#fef08a';
-  ctx.font = 'bold 13px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('[E] Remonter au ciel', CITY_PORTAL_X, groundY - 118);
-
-  // Stations de travail
-  for (const s of cityStations) {
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.roundRect(s.x - 52, groundY - 82, 104, 82, 10);
-    ctx.fill();
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 13px system-ui, sans-serif';
-    ctx.fillText(s.name, s.x, groundY - 94);
-    ctx.fillStyle = '#4ade80';
-    ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.fillText(`[E] Travailler (-${s.costE}% E)`, s.x, groundY - 40);
-  }
-  ctx.textAlign = 'left';
-
-  drawPlayer();
-  ctx.restore();
-}
-
-function drawPlayer() {
-  const cx = player.x + player.w / 2;
-  ctx.fillStyle = tiers[tier].shirt;
-  ctx.beginPath();
-  ctx.roundRect(player.x + 2, player.y + 16, player.w - 4, player.h - 16, 8);
-  ctx.fill();
-
-  ctx.fillStyle = '#fde68a';
-  ctx.beginPath();
-  ctx.arc(cx, player.y + 10, 11, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#0f172a';
-  const off = player.facing * 3;
-  ctx.beginPath();
-  ctx.arc(cx + off - 2, player.y + 9, 2, 0, Math.PI * 2);
-  ctx.arc(cx + off + 3, player.y + 9, 2, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function loop() {
-  update();
-  if (zone === 'sky') drawSky();
-  else drawCity();
-  requestAnimationFrame(loop);
+  renderer.render(scene, camera);
 }
 
 updateUI();
-loop();
+animate();
