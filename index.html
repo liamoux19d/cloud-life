@@ -3,57 +3,67 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cloud Life — Une vie dans les nuages</title>
+  <title>Cloud Life</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="game-wrapper">
-    <!-- Barre de stats en haut -->
-    <header class="hud">
-      <div class="stat-group">
-        <div class="stat-pill">
-          <span class="label">Âge</span>
-          <span class="value" id="age">10 ans</span>
-        </div>
-        <div class="stat-pill stage-pill">
-          <span class="label">Palier</span>
-          <span class="value" id="stageName">Enfance</span>
-        </div>
-        <div class="stat-pill money-pill">
-          <span class="label">Argent</span>
-          <span class="value" id="money">0 €</span>
-        </div>
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- HUD en haut -->
+  <header class="hud-top">
+    <div class="pill-group">
+      <div class="pill">
+        <span class="label">Monde</span>
+        <span class="value" id="zoneLabel">Ciel (Nuages)</span>
       </div>
-
-      <div class="energy-box">
-        <div class="energy-header">
-          <span>Énergie</span>
-          <span id="energyText">100%</span>
-        </div>
-        <div class="energy-track">
-          <div class="energy-fill" id="energyBar"></div>
-        </div>
+      <div class="pill">
+        <span class="label">Âge</span>
+        <span class="value" id="ageLabel">10 ans</span>
       </div>
-
-      <button id="upgradeBtn" class="upgrade-btn" disabled>
-        Évoluer (100 €)
-      </button>
-    </header>
-
-    <!-- Zone de jeu -->
-    <div class="canvas-container">
-      <canvas id="gameCanvas" width="900" height="620"></canvas>
-      <div id="banner" class="banner hidden"></div>
+      <div class="pill gold">
+        <span class="label">Palier</span>
+        <span class="value" id="stageLabel">Enfance</span>
+      </div>
+      <div class="pill green">
+        <span class="label">Argent</span>
+        <span class="value" id="moneyLabel">0 €</span>
+      </div>
+      <div class="pill blue">
+        <span class="label">Contrats</span>
+        <span class="value" id="xpLabel">0 / 2</span>
+      </div>
     </div>
 
-    <!-- Commandes -->
-    <footer class="controls">
-      <span><kbd>←</kbd> <kbd>→</kbd> ou <kbd>Q</kbd> <kbd>D</kbd> Bouger</span>
-      <span><kbd>Espace</kbd> Sauter</span>
-      <span><kbd>↑</kbd> / <kbd>Z</kbd> Prendre l'ascenseur de vent (à gauche)</span>
-      <span><kbd>E</kbd> (maintenir en bas) Travailler</span>
-    </footer>
+    <div class="bars">
+      <div class="bar-wrap">
+        <div class="bar-head"><span>Énergie</span><span id="energyText">100%</span></div>
+        <div class="track"><div id="energyBar" class="fill energy"></div></div>
+      </div>
+      <button id="upgradeBtn" class="upgrade-btn" disabled>Palier suivant</button>
+    </div>
+  </header>
+
+  <!-- Notification centrale -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Mini-jeu de travail (apparaît en bas) -->
+  <div id="workModal" class="work-modal hidden">
+    <div class="work-title" id="workTitle">Contrat en cours</div>
+    <div class="work-sub">Appuie sur <kbd>E</kbd> quand le curseur est dans la zone verte !</div>
+    <div class="timing-bar">
+      <div class="timing-zone" id="timingZone"></div>
+      <div class="timing-cursor" id="timingCursor"></div>
+    </div>
+    <div class="work-progress" id="workProgress">Réussites : 0 / 3</div>
   </div>
+
+  <!-- Barre d'infos en bas -->
+  <footer class="hud-bottom">
+    <span><kbd>←</kbd> <kbd>→</kbd> / <kbd>Q</kbd> <kbd>D</kbd> Bouger</span>
+    <span><kbd>Espace</kbd> Sauter</span>
+    <span><kbd>E</kbd> Interagir / Travailler / Portail</span>
+    <span id="dayClock">Jour 1 • 08:00</span>
+  </footer>
 
   <script src="game.js"></script>
 </body>
