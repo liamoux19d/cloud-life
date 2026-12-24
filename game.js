@@ -1,546 +1,476 @@
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 
-// Éléments UI
-const ageEl = document.getElementById('age');
-const stageNameEl = document.getElementById('stageName');
-const moneyEl = document.getElementById('money');
-const energyTextEl = document.getElementById('energyText');
-const energyBarEl = document.getElementById('energyBar');
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// UI
+const zoneLabel = document.getElementById('zoneLabel');
+const ageLabel = document.getElementById('ageLabel');
+const stageLabel = document.getElementById('stageLabel');
+const moneyLabel = document.getElementById('moneyLabel');
+const xpLabel = document.getElementById('xpLabel');
+const energyText = document.getElementById('energyText');
+const energyBar = document.getElementById('energyBar');
 const upgradeBtn = document.getElementById('upgradeBtn');
-const bannerEl = document.getElementById('banner');
+const toastEl = document.getElementById('toast');
+const dayClock = document.getElementById('dayClock');
 
-// Paliers de vie (les nuages principaux)
+// Mini-jeu UI
+const workModal = document.getElementById('workModal');
+const workTitle = document.getElementById('workTitle');
+const timingZoneEl = document.getElementById('timingZone');
+const timingCursorEl = document.getElementById('timingCursor');
+const workProgressEl = document.getElementById('workProgress');
+
+// Paliers d'âge (plus exigeants : argent + contrats)
 const tiers = [
-  {
-    name: 'Enfance',
-    age: 10,
-    cost: 120,
-    x: 150, y: 400, w: 220,
-    color: '#ffffff',
-    shirt: '#38bdf8',
-    height: 32,
-    payRate: 1.4,
-    prop: 'cabane'
-  },
-  {
-    name: 'Étudiant',
-    age: 20,
-    cost: 300,
-    x: 470, y: 310, w: 230,
-    color: '#fef9c3',
-    shirt: '#fb7185',
-    height: 40,
-    payRate: 2.6,
-    prop: 'appart'
-  },
-  {
-    name: 'Carrière',
-    age: 35,
-    cost: 650,
-    x: 170, y: 220, w: 240,
-    color: '#ffedd5',
-    shirt: '#34d399',
-    height: 44,
-    payRate: 4.5,
-    prop: 'maison'
-  },
-  {
-    name: 'Famille',
-    age: 50,
-    cost: 1200,
-    x: 500, y: 145, w: 240,
-    color: '#fce7f3',
-    shirt: '#a78bfa',
-    height: 44,
-    payRate: 7.5,
-    prop: 'villa'
-  },
-  {
-    name: 'Sagesse',
-    age: 75,
-    cost: 0,
-    x: 320, y: 80, w: 260,
-    color: '#e9d5ff',
-    shirt: '#fde047',
-    height: 42,
-    payRate: 12,
-    prop: 'palais'
-  }
+  { name: 'Enfance', age: 10, cost: 180, xpReq: 2, pay: 95, shirt: '#38bdf8', h: 36 },
+  { name: 'Étudiant', age: 20, cost: 450, xpReq: 5, pay: 150, shirt: '#fb7185', h: 42 },
+  { name: 'Carrière', age: 35, cost: 900, xpReq: 9, pay: 240, shirt: '#34d399', h: 46 },
+  { name: 'Famille', age: 50, cost: 1600, xpReq: 14, pay: 360, shirt: '#a78bfa', h: 46 },
+  { name: 'Sagesse', age: 75, cost: 0, xpReq: 0, pay: 520, shirt: '#fde047', h: 44 }
 ];
 
-// Petits nuages de passage pour aider à sauter
-const helperClouds = [
-  { x: 380, y: 470, w: 110 },
-  { x: 640, y: 410, w: 100 },
-  { x: 350, y: 260, w: 95 },
-  { x: 620, y: 220, w: 95 },
-  { x: 250, y: 145, w: 90 }
-];
-
-// État du jeu
+// État global
+let zone = 'sky'; // 'sky' ou 'city'
 let money = 0;
+let contractsDone = 0;
 let energy = 100;
 let tier = 0;
-let time = 0;
-let bannerTimer = 0;
-let workTick = 0;
+let day = 1;
+let minutes = 8 * 60;
+let toastTimer = 0;
 
-// Joueur
+// Joueur & caméra
 const player = {
   x: 240,
-  y: 350,
-  w: 24,
-  h: tiers[0].height,
+  y: 300,
+  w: 28,
+  h: tiers[0].h,
   vx: 0,
   vy: 0,
-  speed: 5.2,
-  jumpForce: -11.8,
-  gravity: 0.48,
+  speed: 5.5,
+  jump: -12.5,
+  gravity: 0.52,
   onGround: false,
-  facing: 1,
-  onCloud: false,
-  onGroundWork: false
+  facing: 1
+};
+let camX = 0;
+
+// Mondes
+const SKY_WORLD_W = 1600;
+const CITY_WORLD_W = 1800;
+
+const skyPlatforms = [
+  { x: 60, y: 460, w: 320, name: 'Cabane de départ' },
+  { x: 470, y: 400, w: 280, name: 'Terrasse des rêves' },
+  { x: 840, y: 340, w: 280, name: 'Atelier céleste' },
+  { x: 1200, y: 420, w: 320, name: 'Portail de Descente' }
+];
+
+const cityStations = [
+  { x: 430, name: 'Livraison Express', costE: 16, mult: 1.0, hits: 3 },
+  { x: 900, name: 'Chantier Urbain', costE: 24, mult: 1.45, hits: 4 },
+  { x: 1360, name: 'Bureau / Tech', costE: 30, mult: 1.9, hits: 4 }
+];
+
+const SKY_PORTAL_X = 1350;
+const CITY_PORTAL_X = 140;
+
+// Mini-jeu state
+const mini = {
+  active: false,
+  station: null,
+  cursor: 0,
+  dir: 1,
+  speed: 1.8,
+  zoneStart: 35,
+  zoneWidth: 26,
+  hits: 0,
+  needed: 3
 };
 
-const groundY = 550;
-const elevatorX = 52;
-const elevatorW = 54;
-
-// Particules & textes flottants
-const particles = [];
-const floatingTexts = [];
-const stars = Array.from({ length: 45 }, () => ({
-  x: Math.random() * canvas.width,
-  y: Math.random() * 250,
-  r: Math.random() * 1.8 + 0.5,
-  phase: Math.random() * Math.PI * 2
-}));
-
-// Entrées clavier
+// Entrées
 const keys = {};
+let eJustPressed = false;
+
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyE' && !keys['KeyE']) eJustPressed = true;
   keys[e.code] = true;
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+  if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) {
     e.preventDefault();
   }
 });
-window.addEventListener('keyup', (e) => keys[e.code] = false);
+window.addEventListener('keyup', (e) => {
+  keys[e.code] = false;
+});
 
-// Évolution de palier
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.remove('hidden');
+  toastTimer = 180;
+}
+
 upgradeBtn.addEventListener('click', () => {
-  const current = tiers[tier];
-  if (tier < tiers.length - 1 && money >= current.cost) {
-    money -= current.cost;
+  const cur = tiers[tier];
+  if (tier < tiers.length - 1 && money >= cur.cost && contractsDone >= cur.xpReq) {
+    money -= cur.cost;
     tier++;
     energy = 100;
-    player.h = tiers[tier].height;
-    showBanner(`Palier débloqué : ${tiers[tier].name} (${tiers[tier].age} ans) !`);
-    spawnBurst(player.x + player.w / 2, player.y + player.h / 2, '#fde047', 24);
+    player.h = tiers[tier].h;
+    showToast(`Nouveau palier : ${tiers[tier].name} (${tiers[tier].age} ans) !`);
     updateUI();
   }
 });
 
-function showBanner(text) {
-  bannerEl.textContent = text;
-  bannerEl.classList.remove('hidden');
-  bannerTimer = 190;
+function startWork(station) {
+  if (energy < station.costE) {
+    showToast('Pas assez d’énergie ! Remonte te reposer sur les nuages.');
+    return;
+  }
+  mini.active = true;
+  mini.station = station;
+  mini.cursor = 0;
+  mini.dir = 1;
+  mini.hits = 0;
+  mini.needed = station.hits;
+  mini.speed = 1.6 + tier * 0.25 + station.mult * 0.35;
+  randomizeZone();
+  workTitle.textContent = station.name;
+  workProgressEl.textContent = `Réussites : 0 / ${mini.needed}`;
+  workModal.classList.remove('hidden');
 }
 
-function spawnBurst(x, y, color, count = 10) {
-  for (let i = 0; i < count; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const speed = Math.random() * 3.5 + 1;
-    particles.push({
-      x, y,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 1,
-      life: 30 + Math.random() * 25,
-      maxLife: 55,
-      color,
-      r: Math.random() * 4 + 2
-    });
-  }
+function randomizeZone() {
+  mini.zoneWidth = Math.max(14, 28 - tier * 2.5);
+  mini.zoneStart = 12 + Math.random() * (88 - mini.zoneWidth - 12);
+  timingZoneEl.style.left = `${mini.zoneStart}%`;
+  timingZoneEl.style.width = `${mini.zoneWidth}%`;
 }
 
-function spawnText(x, y, text, color) {
-  floatingTexts.push({ x, y, text, color, life: 55 });
-}
+function finishWork(success) {
+  const s = mini.station;
+  mini.active = false;
+  workModal.classList.add('hidden');
+  energy = Math.max(0, energy - s.costE);
 
-function updateUI() {
-  const current = tiers[tier];
-  ageEl.textContent = `${current.age} ans`;
-  stageNameEl.textContent = current.name;
-  moneyEl.textContent = `${Math.floor(money)} €`;
-  energyTextEl.textContent = `${Math.floor(energy)}%`;
-  energyBarEl.style.width = `${energy}%`;
-
-  if (energy < 25) {
-    energyBarEl.style.background = 'linear-gradient(90deg, #ef4444, #f97316)';
+  if (success) {
+    const reward = Math.round(tiers[tier].pay * s.mult);
+    money += reward;
+    contractsDone++;
+    showToast(`Contrat réussi ! +${reward} € (+1 contrat)`);
   } else {
-    energyBarEl.style.background = 'linear-gradient(90deg, #38bdf8, #4ade80)';
+    showToast('Contrat raté... Tu as perdu de l’énergie.');
   }
 
-  if (tier < tiers.length - 1) {
-    const next = tiers[tier + 1];
-    upgradeBtn.textContent = `Vers ${next.name} (${current.cost} €)`;
-    upgradeBtn.disabled = money < current.cost;
-  } else {
-    upgradeBtn.textContent = 'Vie accomplie ✨';
-    upgradeBtn.disabled = true;
+  // Épuisement réaliste
+  if (energy <= 0 && zone === 'city') {
+    zone = 'sky';
+    player.x = 180;
+    player.y = 380;
+    energy = 45;
+    showToast('Épuisement ! Retour forcé dans les nuages.');
   }
-}
-
-function update() {
-  time += 0.025;
-
-  if (bannerTimer > 0) {
-    bannerTimer--;
-    if (bannerTimer === 0) bannerEl.classList.add('hidden');
-  }
-
-  // Déplacement horizontal
-  const left = keys['ArrowLeft'] || keys['KeyA'] || keys['KeyQ'];
-  const right = keys['ArrowRight'] || keys['KeyD'];
-  const up = keys['ArrowUp'] || keys['KeyW'] || keys['KeyZ'];
-
-  if (left) {
-    player.vx = -player.speed;
-    player.facing = -1;
-  } else if (right) {
-    player.vx = player.speed;
-    player.facing = 1;
-  } else {
-    player.vx = 0;
-  }
-
-  // Ascenseur de vent (colonne à gauche)
-  const inElevator = player.x + player.w > elevatorX && player.x < elevatorX + elevatorW;
-  if (inElevator && up) {
-    player.vy = -5.8;
-    if (Math.random() < 0.35) {
-      particles.push({
-        x: player.x + Math.random() * player.w,
-        y: player.y + player.h,
-        vx: (Math.random() - 0.5) * 1.2,
-        vy: 1.5,
-        life: 18,
-        maxLife: 18,
-        color: 'rgba(255,255,255,0.8)',
-        r: 3
-      });
-    }
-  } else {
-    // Saut normal
-    if ((keys['Space']) && player.onGround) {
-      player.vy = player.jumpForce;
-      player.onGround = false;
-      spawnBurst(player.x + player.w / 2, player.y + player.h, '#e0f2fe', 6);
-    }
-    player.vy += player.gravity;
-  }
-
-  player.x += player.vx;
-  player.y += player.vy;
-
-  // Limites écran
-  if (player.x < 0) player.x = 0;
-  if (player.x + player.w > canvas.width) player.x = canvas.width - player.w;
-  if (player.y < 10) {
-    player.y = 10;
-    if (player.vy < 0) player.vy = 0;
-  }
-
-  player.onGround = false;
-  player.onCloud = false;
-  player.onGroundWork = false;
-
-  // Collision sol (Ville / Travail)
-  if (player.y + player.h >= groundY) {
-    player.y = groundY - player.h;
-    player.vy = 0;
-    player.onGround = true;
-    player.onGroundWork = true;
-
-    // Travailler en maintenant E
-    if (keys['KeyE'] && energy > 0.5) {
-      const gain = tiers[tier].payRate;
-      money += gain * 0.45;
-      energy = Math.max(0, energy - 0.32);
-      workTick++;
-      if (workTick % 14 === 0) {
-        spawnText(player.x + 12, player.y - 10, `+${Math.round(gain * 6)}€`, '#4ade80');
-      }
-    }
-  }
-
-  // Collision nuages principaux débloqués
-  for (let i = 0; i <= tier; i++) {
-    const c = tiers[i];
-    if (
-      player.vy >= 0 &&
-      player.x + player.w > c.x + 8 &&
-      player.x < c.x + c.w - 8 &&
-      player.y + player.h >= c.y &&
-      player.y + player.h <= c.y + 18
-    ) {
-      player.y = c.y - player.h;
-      player.vy = 0;
-      player.onGround = true;
-      player.onCloud = true;
-      // Repos = recharge d'énergie
-      if (energy < 100) energy = Math.min(100, energy + 0.38);
-    }
-  }
-
-  // Collision nuages d'aide
-  for (const hc of helperClouds) {
-    if (
-      player.vy >= 0 &&
-      player.x + player.w > hc.x + 6 &&
-      player.x < hc.x + hc.w - 6 &&
-      player.y + player.h >= hc.y &&
-      player.y + player.h <= hc.y + 16
-    ) {
-      player.y = hc.y - player.h;
-      player.vy = 0;
-      player.onGround = true;
-      player.onCloud = true;
-    }
-  }
-
-  // Mise à jour particules
-  for (let i = particles.length - 1; i >= 0; i--) {
-    const p = particles[i];
-    p.x += p.vx;
-    p.y += p.vy;
-    p.life--;
-    if (p.life <= 0) particles.splice(i, 1);
-  }
-
-  // Mise à jour textes flottants
-  for (let i = floatingTexts.length - 1; i >= 0; i--) {
-    const t = floatingTexts[i];
-    t.y -= 1.1;
-    t.life--;
-    if (t.life <= 0) floatingTexts.splice(i, 1);
-  }
-
   updateUI();
 }
 
-function drawBackground() {
-  // Dégradé ciel -> ville
-  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  grad.addColorStop(0, '#0f172a');
-  grad.addColorStop(0.28, '#1d4ed8');
-  grad.addColorStop(0.62, '#7dd3fc');
-  grad.addColorStop(0.87, '#bae6fd');
-  grad.addColorStop(0.88, '#334155');
-  grad.addColorStop(1, '#0f172a');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+function updateUI() {
+  const cur = tiers[tier];
+  zoneLabel.textContent = zone === 'sky' ? 'Ciel (Nuages)' : 'Ville (Travail)';
+  ageLabel.textContent = `${cur.age} ans`;
+  stageLabel.textContent = cur.name;
+  moneyLabel.textContent = `${Math.floor(money)} €`;
+  energyText.textContent = `${Math.floor(energy)}%`;
+  energyBar.style.width = `${energy}%`;
 
-  // Étoiles tout en haut
-  for (const s of stars) {
-    const alpha = 0.4 + Math.sin(time * 2 + s.phase) * 0.4;
-    ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-    ctx.fill();
+  if (tier < tiers.length - 1) {
+    xpLabel.textContent = `${contractsDone} / ${cur.xpReq}`;
+    const ready = money >= cur.cost && contractsDone >= cur.xpReq;
+    upgradeBtn.textContent = `Vers ${tiers[tier + 1].name} (${cur.cost}€ / ${cur.xpReq}c)`;
+    upgradeBtn.disabled = !ready;
+  } else {
+    xpLabel.textContent = `${contractsDone} (MAX)`;
+    upgradeBtn.textContent = 'Vie accomplie ✨';
+    upgradeBtn.disabled = true;
   }
 
-  // Soleil doux
-  ctx.fillStyle = 'rgba(254, 240, 138, 0.25)';
-  ctx.beginPath();
-  ctx.arc(800, 110, 56, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#fef08a';
-  ctx.beginPath();
-  ctx.arc(800, 110, 32, 0, Math.PI * 2);
-  ctx.fill();
+  const hh = String(Math.floor(minutes / 60) % 24).padStart(2, '0');
+  const mm = String(Math.floor(minutes % 60)).padStart(2, '0');
+  dayClock.textContent = `Jour ${day} • ${hh}:${mm}`;
+}
 
-  // Silhouette de ville en bas
-  const buildings = [
-    [130, 80, 55], [190, 120, 48], [245, 70, 62], [315, 135, 52],
-    [375, 95, 70], [455, 150, 55], [520, 85, 68], [595, 125, 58],
-    [665, 90, 64], [735, 140, 55], [800, 100, 75]
-  ];
-  for (const [bx, bh, bw] of buildings) {
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(bx, groundY - bh, bw, bh);
-    // Petites fenêtres allumées
-    ctx.fillStyle = 'rgba(253, 224, 71, 0.55)';
-    for (let wy = groundY - bh + 12; wy < groundY - 12; wy += 18) {
-      for (let wx = bx + 8; wx < bx + bw - 10; wx += 14) {
-        if ((wx + wy) % 3 !== 0) {
-          ctx.fillRect(wx, wy, 6, 8);
+function update() {
+  // Horloge réaliste
+  minutes += 0.14;
+  if (minutes >= 24 * 60) {
+    minutes = 0;
+    day++;
+    // Coût de la vie léger chaque jour
+    const upkeep = Math.min(money, 15 + tier * 15);
+    if (upkeep > 0) {
+      money -= upkeep;
+      showToast(`Jour ${day} : coût de la vie -${Math.floor(upkeep)} €`);
+    }
+  }
+
+  if (toastTimer > 0) {
+    toastTimer--;
+    if (toastTimer === 0) toastEl.classList.add('hidden');
+  }
+
+  // Si mini-jeu actif
+  if (mini.active) {
+    mini.cursor += mini.speed * mini.dir;
+    if (mini.cursor >= 100) { mini.cursor = 100; mini.dir = -1; }
+    if (mini.cursor <= 0) { mini.cursor = 0; mini.dir = 1; }
+    timingCursorEl.style.left = `${mini.cursor}%`;
+
+    if (eJustPressed) {
+      eJustPressed = false;
+      const inZone = mini.cursor >= mini.zoneStart && mini.cursor <= mini.zoneStart + mini.zoneWidth;
+      if (inZone) {
+        mini.hits++;
+        workProgressEl.textContent = `Réussites : ${mini.hits} / ${mini.needed}`;
+        if (mini.hits >= mini.needed) finishWork(true);
+        else randomizeZone();
+      } else {
+        finishWork(false);
+      }
+    }
+    updateUI();
+    return;
+  }
+
+  // Déplacement
+  const left = keys['ArrowLeft'] || keys['KeyA'] || keys['KeyQ'];
+  const right = keys['ArrowRight'] || keys['KeyD'];
+  if (left) { player.vx = -player.speed; player.facing = -1; }
+  else if (right) { player.vx = player.speed; player.facing = 1; }
+  else player.vx = 0;
+
+  if (keys['Space'] && player.onGround) {
+    player.vy = player.jump;
+    player.onGround = false;
+  }
+
+  player.vy += player.gravity;
+  player.x += player.vx;
+  player.y += player.vy;
+
+  const worldW = zone === 'sky' ? SKY_WORLD_W : CITY_WORLD_W;
+  if (player.x < 20) player.x = 20;
+  if (player.x + player.w > worldW - 20) player.x = worldW - 20 - player.w;
+
+  player.onGround = false;
+
+  if (zone === 'sky') {
+    // Collisions nuages
+    for (const p of skyPlatforms) {
+      if (
+        player.vy >= 0 &&
+        player.x + player.w > p.x &&
+        player.x < p.x + p.w &&
+        player.y + player.h >= p.y &&
+        player.y + player.h <= p.y + 20
+      ) {
+        player.y = p.y - player.h;
+        player.vy = 0;
+        player.onGround = true;
+        // Repos sur les nuages
+        if (energy < 100) energy = Math.min(100, energy + 0.14);
+      }
+    }
+    // Chute dans le vide = retour sur le nuage de départ
+    if (player.y > canvas.height + 100) {
+      player.x = 180;
+      player.y = 380;
+      player.vy = 0;
+    }
+    // Portail vers la ville
+    if (eJustPressed && Math.abs((player.x + player.w / 2) - SKY_PORTAL_X) < 70) {
+      zone = 'city';
+      player.x = CITY_PORTAL_X + 60;
+      player.y = canvas.height - 180;
+      player.vy = 0;
+      showToast('Arrivée dans la Ville — trouve un contrat !');
+    }
+  } else {
+    // Sol de la ville
+    const groundY = canvas.height - 90;
+    if (player.y + player.h >= groundY) {
+      player.y = groundY - player.h;
+      player.vy = 0;
+      player.onGround = true;
+    }
+    // Portail retour vers le ciel
+    if (eJustPressed && Math.abs((player.x + player.w / 2) - CITY_PORTAL_X) < 70) {
+      zone = 'sky';
+      player.x = SKY_PORTAL_X - 80;
+      player.y = 350;
+      player.vy = 0;
+      showToast('Retour dans les Nuages — repose-toi !');
+    }
+    // Stations de travail
+    if (eJustPressed) {
+      for (const s of cityStations) {
+        if (Math.abs((player.x + player.w / 2) - s.x) < 70) {
+          startWork(s);
+          break;
         }
       }
     }
   }
 
-  // Sol de la ville
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(0, groundY, canvas.width, canvas.height - groundY);
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(0, groundY, canvas.width, 3);
+  eJustPressed = false;
 
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = 'bold 14px system-ui, sans-serif';
-  ctx.fillText('ZONE DE TRAVAIL — Maintiens [E] ici pour gagner de l’argent', 135, groundY + 40);
+  // Caméra fluide qui suit le joueur
+  const targetCam = player.x - canvas.width / 2 + player.w / 2;
+  const maxCam = Math.max(0, worldW - canvas.width);
+  camX += (Math.max(0, Math.min(maxCam, targetCam)) - camX) * 0.1;
+
+  updateUI();
 }
 
-function drawElevator() {
-  const grad = ctx.createLinearGradient(0, 60, 0, groundY);
-  grad.addColorStop(0, 'rgba(255,255,255,0.05)');
-  grad.addColorStop(0.5, 'rgba(186,230,253,0.22)');
-  grad.addColorStop(1, 'rgba(255,255,255,0.08)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(elevatorX, 60, elevatorW, groundY - 60);
+function drawSky() {
+  const hour = (minutes / 60) % 24;
+  const isNight = hour < 6 || hour > 20;
 
-  // Lignes de vent qui montent
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 6; i++) {
-    const lineY = groundY - ((time * 90 + i * 80) % (groundY - 60));
-    ctx.beginPath();
-    ctx.moveTo(elevatorX + 12 + (i % 3) * 14, lineY);
-    ctx.lineTo(elevatorX + 12 + (i % 3) * 14, lineY - 24);
-    ctx.stroke();
-  }
-
-  ctx.fillStyle = '#e0f2fe';
-  ctx.font = 'bold 11px system-ui, sans-serif';
-  ctx.fillText('VENT ↑', elevatorX + 6, groundY - 12);
-}
-
-function drawCloudShape(x, y, w, h, color) {
-  ctx.fillStyle = 'rgba(0,0,0,0.12)';
-  ctx.beginPath();
-  ctx.roundRect(x + 4, y + 6, w, h, 16);
-  ctx.fill();
-
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 16);
-  ctx.fill();
-
-  // Bosses moelleuses
-  ctx.beginPath();
-  ctx.arc(x + w * 0.22, y + 2, 18, 0, Math.PI * 2);
-  ctx.arc(x + w * 0.5, y - 4, 22, 0, Math.PI * 2);
-  ctx.arc(x + w * 0.78, y + 2, 17, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawProp(c) {
-  const px = c.x + c.w / 2 - 20;
-  const py = c.y - 30;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
-  if (c.prop === 'cabane') {
-    ctx.fillRect(px, py + 8, 36, 22);
-    ctx.beginPath();
-    ctx.moveTo(px - 4, py + 8);
-    ctx.lineTo(px + 18, py - 8);
-    ctx.lineTo(px + 40, py + 8);
-    ctx.fill();
-  } else if (c.prop === 'appart') {
-    ctx.fillRect(px, py - 10, 42, 40);
-    ctx.fillStyle = '#fef08a';
-    ctx.fillRect(px + 8, py, 8, 8);
-    ctx.fillRect(px + 24, py, 8, 8);
+  const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  if (isNight) {
+    g.addColorStop(0, '#020617');
+    g.addColorStop(1, '#1e3a8a');
   } else {
-    ctx.fillRect(px - 6, py - 4, 52, 34);
-    ctx.fillStyle = '#fde047';
-    ctx.fillRect(px + 4, py + 4, 10, 10);
-    ctx.fillRect(px + 26, py + 4, 10, 10);
+    g.addColorStop(0, '#0284c7');
+    g.addColorStop(0.55, '#7dd3fc');
+    g.addColorStop(1, '#e0f2fe');
   }
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.save();
+  ctx.translate(-camX, 0);
+
+  // Nuages plateformes
+  for (const p of skyPlatforms) {
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.beginPath();
+    ctx.roundRect(p.x + 6, p.y + 8, p.w, 34, 20);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(p.x, p.y, p.w, 34, 20);
+    ctx.fill();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText(p.name, p.x + 18, p.y + 22);
+  }
+
+  // Portail de descente
+  const py = 420;
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+  ctx.beginPath();
+  ctx.ellipse(SKY_PORTAL_X, py - 48, 36, 54, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#0284c7';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('[E] Descendre en ville', SKY_PORTAL_X, py - 114);
+  ctx.textAlign = 'left';
+
+  drawPlayer();
+  ctx.restore();
 }
 
-function drawClouds() {
-  // Nuages d'aide
-  for (const hc of helperClouds) {
-    drawCloudShape(hc.x, hc.y, hc.w, 18, 'rgba(255,255,255,0.65)');
-  }
+function drawCity() {
+  const groundY = canvas.height - 90;
 
-  // Nuages de paliers d'âge
-  for (let i = 0; i <= tier; i++) {
-    const c = tiers[i];
-    drawProp(c);
-    drawCloudShape(c.x, c.y, c.w, 24, c.color);
-    ctx.fillStyle = '#0f172a';
+  const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  g.addColorStop(0, '#0f172a');
+  g.addColorStop(1, '#334155');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.save();
+  ctx.translate(-camX, 0);
+
+  // Sol
+  ctx.fillStyle = '#020617';
+  ctx.fillRect(0, groundY, CITY_WORLD_W, 120);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(0, groundY, CITY_WORLD_W, 3);
+
+  // Portail retour ciel
+  ctx.fillStyle = 'rgba(253, 224, 71, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(CITY_PORTAL_X, groundY - 52, 34, 52, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fef08a';
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('[E] Remonter au ciel', CITY_PORTAL_X, groundY - 118);
+
+  // Stations de travail
+  for (const s of cityStations) {
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.roundRect(s.x - 52, groundY - 82, 104, 82, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText(s.name, s.x, groundY - 94);
+    ctx.fillStyle = '#4ade80';
     ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.fillText(`${c.name} (${c.age} ans)`, c.x + 20, c.y + 16);
+    ctx.fillText(`[E] Travailler (-${s.costE}% E)`, s.x, groundY - 40);
   }
+  ctx.textAlign = 'left';
+
+  drawPlayer();
+  ctx.restore();
 }
 
 function drawPlayer() {
-  const shirt = tiers[tier].shirt;
   const cx = player.x + player.w / 2;
-
-  // Ombre au sol si proche
-  if (player.onGround) {
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    ctx.beginPath();
-    ctx.ellipse(cx, player.y + player.h, 13, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Corps
-  ctx.fillStyle = shirt;
+  ctx.fillStyle = tiers[tier].shirt;
   ctx.beginPath();
-  ctx.roundRect(player.x + 2, player.y + 14, player.w - 4, player.h - 14, 7);
+  ctx.roundRect(player.x + 2, player.y + 16, player.w - 4, player.h - 16, 8);
   ctx.fill();
 
-  // Tête
   ctx.fillStyle = '#fde68a';
   ctx.beginPath();
-  ctx.arc(cx, player.y + 9, 10, 0, Math.PI * 2);
+  ctx.arc(cx, player.y + 10, 11, 0, Math.PI * 2);
   ctx.fill();
 
-  // Yeux
   ctx.fillStyle = '#0f172a';
-  const eyeOffset = player.facing * 3;
+  const off = player.facing * 3;
   ctx.beginPath();
-  ctx.arc(cx + eyeOffset - 2, player.y + 8, 1.8, 0, Math.PI * 2);
-  ctx.arc(cx + eyeOffset + 3, player.y + 8, 1.8, 0, Math.PI * 2);
+  ctx.arc(cx + off - 2, player.y + 9, 2, 0, Math.PI * 2);
+  ctx.arc(cx + off + 3, player.y + 9, 2, 0, Math.PI * 2);
   ctx.fill();
-
-  // Petit indicateur si en train de travailler
-  if (player.onGroundWork && keys['KeyE'] && energy > 0.5) {
-    ctx.fillStyle = '#4ade80';
-    ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.fillText('Travaille...', player.x - 16, player.y - 12);
-  }
-}
-
-function drawParticles() {
-  for (const p of particles) {
-    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-    ctx.fillStyle = p.color;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  for (const t of floatingTexts) {
-    ctx.globalAlpha = Math.max(0, t.life / 55);
-    ctx.fillStyle = t.color;
-    ctx.font = 'bold 15px system-ui, sans-serif';
-    ctx.fillText(t.text, t.x, t.y);
-  }
-  ctx.globalAlpha = 1;
 }
 
 function loop() {
   update();
-  drawBackground();
-  drawElevator();
-  drawClouds();
-  drawPlayer();
-  drawParticles();
+  if (zone === 'sky') drawSky();
+  else drawCity();
   requestAnimationFrame(loop);
 }
 
