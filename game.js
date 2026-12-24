@@ -14,24 +14,84 @@ const toastEl = document.getElementById('toast');
 const hotbarEl = document.getElementById('hotbar');
 const promptText = document.getElementById('promptText');
 const dayClock = document.getElementById('dayClock');
+const guideTitle = document.getElementById('guideTitle');
+const guideBody = document.getElementById('guideBody');
 
-// --- État du jeu ---
+// --- Paliers & matériaux ---
 const tiers = [
-  { name: 'Enfance', age: 10, cost: 220, plansReq: 3, ticket: 12 },
+  { name: 'Enfance', age: 10, cost: 220, plansReq: 3, ticket: 10 },
   { name: 'Étudiant', age: 20, cost: 550, plansReq: 8, ticket: 25 },
   { name: 'Carrière', age: 35, cost: 1100, plansReq: 15, ticket: 45 },
   { name: 'Famille', age: 50, cost: 2200, plansReq: 25, ticket: 70 },
   { name: 'Sagesse', age: 75, cost: 0, plansReq: 0, ticket: 100 }
 ];
 
+// --- Générateur de textures procédurales (zéro image externe) ---
+function makeTexture(drawFn) {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  drawFn(g);
+  const tex = new THREE.CanvasTexture(c);
+  tex.magFilter = THREE.NearestFilter; // rendu net façon voxel stylisé
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+const texWood = makeTexture((g) => {
+  g.fillStyle = '#92400e'; g.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 8) {
+    g.fillStyle = y % 16 === 0 ? '#78350f' : '#a16207';
+    g.fillRect(0, y, 64, 3);
+  }
+  g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(0, 30, 64, 2);
+});
+
+const texStone = makeTexture((g) => {
+  g.fillStyle = '#64748b'; g.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 45; i++) {
+    g.fillStyle = i % 2 === 0 ? '#475569' : '#94a3b8';
+    g.fillRect((i * 19) % 60, (i * 23) % 60, 6, 4);
+  }
+});
+
+const texBrick = makeTexture((g) => {
+  g.fillStyle = '#e2e8f0'; g.fillRect(0, 0, 64, 64); // joints
+  g.fillStyle = '#b91c1c';
+  for (let row = 0; row < 4; row++) {
+    const off = (row % 2) * 16;
+    for (let col = -1; col < 3; col++) {
+      g.fillStyle = (row + col) % 2 === 0 ? '#b91c1c' : '#991b1b';
+      g.fillRect(col * 32 + off + 2, row * 16 + 2, 28, 12);
+    }
+  }
+});
+
+const texGlass = makeTexture((g) => {
+  g.fillStyle = '#7dd3fc'; g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = '#e0f2fe'; g.lineWidth = 4; g.strokeRect(2, 2, 60, 60);
+  g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 5;
+  g.beginPath(); g.moveTo(10, 52); g.lineTo(52, 10); g.stroke();
+});
+
+const texCloud = makeTexture((g) => {
+  g.fillStyle = '#f8fafc'; g.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 18; i++) {
+    g.fillStyle = 'rgba(226, 232, 240, 0.55)';
+    g.fillRect((i * 17) % 58, (i * 13) % 58, 10, 6);
+  }
+});
+
 const materials = {
-  wood: { color: 0x92400e, cost: 2, pay: 5 },
-  stone: { color: 0x64748b, cost: 3, pay: 7 },
-  brick: { color: 0xb91c1c, cost: 4, pay: 10 },
-  glass: { color: 0x7dd3fc, cost: 5, pay: 12, transparent: true }
+  wood: { map: texWood, cost: 2, pay: 5 },
+  stone: { map: texStone, cost: 3, pay: 7 },
+  brick: { map: texBrick, cost: 4, pay: 10 },
+  glass: { map: texGlass, cost: 5, pay: 12, transparent: true }
 };
 
-let zone = 'sky'; // 'sky' ou 'build'
+let zone = 'sky';
 let money = 45;
 let plansDone = 0;
 let energy = 100;
@@ -41,15 +101,19 @@ let minutes = 8 * 60;
 let selectedMat = 'wood';
 let toastTimer = 0;
 
-// --- Three.js Setup ---
+// --- Three.js Setup avec vraies ombres ---
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x38bdf8);
-scene.fog = new THREE.Fog(0x7dd3fc, 22, 95);
+scene.background = new THREE.Color(0x60a5fa);
+scene.fog = new THREE.FogExp2(0x93c5fd, 0.015);
 
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 220);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
 document.body.appendChild(renderer.domElement);
 
 window.addEventListener('resize', () => {
@@ -58,106 +122,202 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// Lumières
-const ambient = new THREE.AmbientLight(0xffffff, 0.65);
-scene.add(ambient);
-const sun = new THREE.DirectionalLight(0xffffff, 0.9);
-sun.position.set(18, 36, 16);
+// Lumières (ciel chaud + soleil avec ombres douces)
+const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x94a3b8, 0.75);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight(0xfff7ed, 1.15);
+sun.position.set(20, 38, 18);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.near = 5;
+sun.shadow.camera.far = 90;
+const d = 24;
+sun.shadow.camera.left = -d;
+sun.shadow.camera.right = d;
+sun.shadow.camera.top = d;
+sun.shadow.camera.bottom = -d;
 scene.add(sun);
 
-// Groupes de mondes
 const skyWorld = new THREE.Group();
 const buildWorld = new THREE.Group();
 buildWorld.visible = false;
 scene.add(skyWorld);
 scene.add(buildWorld);
 
-// --- Monde 1 : Village des Nuages 3D ---
 function addBox(parent, w, h, d, x, y, z, color, opts = {}) {
   const mat = new THREE.MeshStandardMaterial({
-    color,
-    roughness: 0.75,
+    color: opts.map ? 0xffffff : color,
+    map: opts.map || null,
+    roughness: opts.roughness ?? 0.8,
+    metalness: opts.metalness ?? 0.05,
     transparent: !!opts.transparent,
-    opacity: opts.opacity ?? 1
+    opacity: opts.opacity ?? 1,
+    emissive: opts.emissive ?? 0x000000,
+    emissiveIntensity: opts.emissiveIntensity ?? 0
   });
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
   mesh.position.set(x, y, z);
+  mesh.castShadow = opts.castShadow !== false;
+  mesh.receiveShadow = opts.receiveShadow !== false;
   parent.add(mesh);
   return mesh;
 }
 
-// Grande île principale en nuage
-addBox(skyWorld, 34, 2, 34, 0, -1, 0, 0xf8fafc);
-addBox(skyWorld, 28, 2, 28, 0, -2.8, 0, 0xe2e8f0);
-// Nuages décoratifs autour
-for (let i = 0; i < 14; i++) {
-  const ang = (i / 14) * Math.PI * 2;
-  const dist = 26 + (i % 3) * 7;
-  addBox(skyWorld, 8 + (i % 3) * 2, 2.2, 6 + (i % 2) * 3, Math.cos(ang) * dist, -2 + (i % 4), Math.sin(ang) * dist, 0xffffff);
+// --- Monde 1 : Village des Nuages stylisé ---
+addBox(skyWorld, 34, 2, 34, 0, -1, 0, 0xffffff, { map: texCloud, castShadow: false });
+addBox(skyWorld, 28, 2.2, 28, 0, -3, 0, 0xe2e8f0, { castShadow: false });
+addBox(skyWorld, 18, 2, 18, 0, -4.8, 0, 0xcbd5e1, { castShadow: false });
+
+// Nuages moelleux autour du village
+for (let i = 0; i < 16; i++) {
+  const ang = (i / 16) * Math.PI * 2;
+  const dist = 25 + (i % 3) * 8;
+  const y = -2 + (i % 4) * 1.5;
+  addBox(skyWorld, 7 + (i % 3) * 2, 2, 5 + (i % 2) * 3, Math.cos(ang) * dist, y, Math.sin(ang) * dist, 0xffffff, { castShadow: false });
+  addBox(skyWorld, 4, 1.4, 3, Math.cos(ang) * dist + 1.5, y + 1.4, Math.sin(ang) * dist, 0xf8fafc, { castShadow: false });
 }
 
-// Maisons du village
+// Chemin de dalles vers le portail
+for (let i = -2; i <= 10; i += 2) {
+  addBox(skyWorld, 1.6, 0.12, 1.6, i, 0.04, i * 0.8 + 1, 0xdbeafe, { castShadow: false });
+}
+
+// Maisons détaillées
 function addHouse(x, z, wallColor, roofColor) {
-  addBox(skyWorld, 5, 3.2, 5, x, 1.6, z, wallColor);
+  addBox(skyWorld, 5.4, 0.4, 5.4, x, 0.2, z, 0x64748b, { map: texStone }); // fondation
+  addBox(skyWorld, 5, 3.2, 5, x, 2.0, z, wallColor);
   const roof = new THREE.Mesh(
-    new THREE.ConeGeometry(4.2, 2.4, 4),
-    new THREE.MeshStandardMaterial({ color: roofColor })
+    new THREE.ConeGeometry(4.4, 2.5, 4),
+    new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.7 })
   );
-  roof.position.set(x, 4.4, z);
+  roof.position.set(x, 4.85, z);
   roof.rotation.y = Math.PI / 4;
+  roof.castShadow = true;
   skyWorld.add(roof);
-  addBox(skyWorld, 1, 1.8, 0.2, x, 0.9, z + 2.52, 0x78350f);
-  addBox(skyWorld, 1, 0.9, 0.2, x - 1.5, 1.8, z + 2.52, 0xfef08a);
-  addBox(skyWorld, 1, 0.9, 0.2, x + 1.5, 1.8, z + 2.52, 0xfef08a);
+  // Cheminée
+  addBox(skyWorld, 0.7, 1.8, 0.7, x + 1.4, 5.2, z - 0.8, 0x991b1b, { map: texBrick });
+  // Porte & fenêtres lumineuses
+  addBox(skyWorld, 1.1, 1.9, 0.2, x, 1.3, z + 2.52, 0x78350f, { map: texWood });
+  addBox(skyWorld, 1.0, 1.0, 0.2, x - 1.5, 2.2, z + 2.52, 0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.55 });
+  addBox(skyWorld, 1.0, 1.0, 0.2, x + 1.5, 2.2, z + 2.52, 0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.55 });
 }
 addHouse(-8, -7, 0xfef3c7, 0xdc2626);
 addHouse(7, -8, 0xdbeafe, 0x2563eb);
 addHouse(-9, 8, 0xdcfce7, 0x16a34a);
 
-// Arbres du parc
+// Arbres stylisés
 function addTree(x, z) {
-  addBox(skyWorld, 0.7, 2.4, 0.7, x, 1.2, z, 0x78350f);
-  addBox(skyWorld, 2.4, 2.2, 2.4, x, 3.2, z, 0x22c55e);
+  addBox(skyWorld, 0.7, 2.4, 0.7, x, 1.2, z, 0x78350f, { map: texWood });
+  addBox(skyWorld, 2.8, 1.4, 2.8, x, 2.8, z, 0x16a34a);
+  addBox(skyWorld, 2.0, 1.3, 2.0, x, 4.0, z, 0x22c55e);
+  addBox(skyWorld, 1.1, 0.9, 1.1, x, 4.9, z, 0x4ade80);
 }
 addTree(0, -10);
 addTree(-3, 9);
 addTree(11, 2);
+addTree(2, -12);
 
-// Portail de descente (en 3D)
-const skyPortal = addBox(skyWorld, 3.2, 4.2, 0.5, 11, 2.1, 10, 0x0284c7, { transparent: true, opacity: 0.78 });
+// Lampadaires
+function addLamp(x, z) {
+  addBox(skyWorld, 0.2, 3.2, 0.2, x, 1.6, z, 0x334155);
+  addBox(skyWorld, 0.55, 0.55, 0.55, x, 3.3, z, 0xfef08a, { emissive: 0xfde047, emissiveIntensity: 0.9 });
+}
+addLamp(3, 4);
+addLamp(8, 8);
+addLamp(-4, -3);
 
-// Habitants 3D (enfants, parents/famille, adultes)
+// Pièces d'or rotatives dans le village
+const coins = [];
+function spawnCoins() {
+  for (const c of coins) skyWorld.remove(c.mesh);
+  coins.length = 0;
+  const spots = [[-2, 3], [4, 2], [2, -4], [-5, 4], [7, 5]];
+  for (const [x, z] of spots) {
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.45, 0.16, 18),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xca8a04, emissiveIntensity: 0.55, metalness: 0.6, roughness: 0.25 })
+    );
+    mesh.rotation.x = Math.PI / 2;
+    mesh.position.set(x, 1.1, z);
+    mesh.castShadow = true;
+    skyWorld.add(mesh);
+    coins.push({ mesh, x, z, active: true });
+  }
+}
+spawnCoins();
+
+// Portail de descente animé
+const skyPortalFrame = new THREE.Group();
+skyPortalFrame.position.set(11, 0, 10);
+addBox(skyPortalFrame, 0.5, 4.6, 0.6, -1.7, 2.3, 0, 0x1e293b);
+addBox(skyPortalFrame, 0.5, 4.6, 0.6, 1.7, 2.3, 0, 0x1e293b);
+addBox(skyPortalFrame, 3.9, 0.5, 0.6, 0, 4.6, 0, 0x1e293b);
+const skyPortalCore = addBox(skyPortalFrame, 2.9, 4.2, 0.25, 0, 2.1, 0, 0x38bdf8, {
+  transparent: true, opacity: 0.78, emissive: 0x0284c7, emissiveIntensity: 0.9, castShadow: false
+});
+skyWorld.add(skyPortalFrame);
+
+// Habitants 3D
 const npcs = [];
 function createNpc(x, z, scale, shirtColor, speed) {
   const g = new THREE.Group();
   const body = new THREE.Mesh(
-    new THREE.BoxGeometry(0.8 * scale, 1.2 * scale, 0.5 * scale),
-    new THREE.MeshStandardMaterial({ color: shirtColor })
+    new THREE.BoxGeometry(0.75 * scale, 1.15 * scale, 0.45 * scale),
+    new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.7 })
   );
   body.position.y = 0.6 * scale;
+  body.castShadow = true;
   const head = new THREE.Mesh(
-    new THREE.BoxGeometry(0.6 * scale, 0.6 * scale, 0.6 * scale),
-    new THREE.MeshStandardMaterial({ color: 0xfde68a })
+    new THREE.BoxGeometry(0.55 * scale, 0.55 * scale, 0.55 * scale),
+    new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.6 })
   );
-  head.position.y = 1.5 * scale;
+  head.position.y = 1.45 * scale;
+  head.castShadow = true;
   g.add(body, head);
   g.position.set(x, 0, z);
   skyWorld.add(g);
   npcs.push({ group: g, baseZ: z, dir: 1, speed, range: 4 + Math.random() * 4 });
 }
-createNpc(-3, -2, 0.72, 0xf43f5e, 0.045); // enfant
-createNpc(2, 1, 0.72, 0x22c55e, 0.05);   // enfant
-createNpc(-6, -1, 1.0, 0x3b82f6, 0.025); // parent
-createNpc(-5, 0, 0.96, 0xec4899, 0.022); // parent
-createNpc(4, -3, 1.0, 0x6366f1, 0.028);  // adulte
+createNpc(-3, -2, 0.72, 0xf43f5e, 0.045);
+createNpc(2, 1, 0.72, 0x22c55e, 0.05);
+createNpc(-6, -1, 1.0, 0x3b82f6, 0.025);
+createNpc(-5, 0, 0.96, 0xec4899, 0.022);
+createNpc(4, -3, 1.0, 0x6366f1, 0.028);
 
 // --- Monde 2 : Chantier 3D Minecraft ---
-addBox(buildWorld, 30, 1, 30, 0, -0.5, 0, 0x334155);
-const buildPortal = addBox(buildWorld, 3.2, 4.2, 0.5, -10, 2.1, 10, 0xf59e0b, { transparent: true, opacity: 0.8 });
+addBox(buildWorld, 30, 1, 30, 0, -0.5, 0, 0x475569, { map: texStone, castShadow: false });
+const gridHelper = new THREE.GridHelper(30, 30, 0x38bdf8, 0x334155);
+gridHelper.position.y = 0.01;
+buildWorld.add(gridHelper);
+
+const buildPortal = addBox(buildWorld, 3.2, 4.2, 0.4, -10, 2.1, 10, 0xf59e0b, {
+  transparent: true, opacity: 0.85, emissive: 0xd97706, emissiveIntensity: 0.7
+});
 
 const raycaster = new THREE.Raycaster();
-const placedBlocks = []; // { mesh, x, y, z, mat }
-const blueprintGhosts = []; // { mesh, x, y, z, mat }
+const placedBlocks = [];
+const blueprintGhosts = [];
+
+// Petites particules quand on pose/casse un bloc
+const particles = [];
+function spawnParticles(x, y, z, color) {
+  for (let i = 0; i < 6; i++) {
+    const p = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.14, 0.14),
+      new THREE.MeshBasicMaterial({ color })
+    );
+    p.position.set(x, y, z);
+    buildWorld.add(p);
+    particles.push({
+      mesh: p,
+      vx: (Math.random() - 0.5) * 0.12,
+      vy: Math.random() * 0.12 + 0.04,
+      vz: (Math.random() - 0.5) * 0.12,
+      life: 24
+    });
+  }
+}
 
 const blueprints = [
   [
@@ -185,7 +345,7 @@ function loadBlueprint() {
     const m = materials[mat];
     const ghost = new THREE.Mesh(
       new THREE.BoxGeometry(0.96, 0.96, 0.96),
-      new THREE.MeshBasicMaterial({ color: m.color, transparent: true, opacity: 0.28, wireframe: false })
+      new THREE.MeshBasicMaterial({ map: m.map, transparent: true, opacity: 0.34 })
     );
     ghost.position.set(x, y + 0.5, z);
     buildWorld.add(ghost);
@@ -246,26 +406,25 @@ function selectMat(mat) {
   });
 }
 
-// Clics Minecraft (gauche casser / droit poser)
 window.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('mousedown', (e) => {
   if (!locked || zone !== 'build') return;
   raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
 
   if (e.button === 0) {
-    // Casser un bloc posé
     const hits = raycaster.intersectObjects(placedBlocks.map(b => b.mesh));
     if (hits.length > 0 && hits[0].distance < 10) {
       const idx = placedBlocks.findIndex(b => b.mesh === hits[0].object);
       if (idx !== -1) {
-        buildWorld.remove(placedBlocks[idx].mesh);
+        const b = placedBlocks[idx];
+        spawnParticles(b.x, b.y + 0.5, b.z, 0xe2e8f0);
+        buildWorld.remove(b.mesh);
         placedBlocks.splice(idx, 1);
         energy = Math.max(0, energy - 1.5);
         updateUI();
       }
     }
   } else if (e.button === 2) {
-    // Poser un bloc sur un fantôme ou sur le sol
     const ghostMeshes = blueprintGhosts.map(g => g.mesh);
     const hits = raycaster.intersectObjects(ghostMeshes);
     if (hits.length > 0 && hits[0].distance < 12) {
@@ -278,11 +437,19 @@ window.addEventListener('mousedown', (e) => {
         }
         const mesh = new THREE.Mesh(
           new THREE.BoxGeometry(1, 1, 1),
-          new THREE.MeshStandardMaterial({ color: m.color, transparent: !!m.transparent, opacity: m.transparent ? 0.72 : 1 })
+          new THREE.MeshStandardMaterial({
+            map: m.map,
+            transparent: !!m.transparent,
+            opacity: m.transparent ? 0.72 : 1,
+            roughness: m.transparent ? 0.1 : 0.75
+          })
         );
         mesh.position.set(target.x, target.y + 0.5, target.z);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
         buildWorld.add(mesh);
         placedBlocks.push({ mesh, x: target.x, y: target.y, z: target.z, mat: selectedMat });
+        spawnParticles(target.x, target.y + 0.5, target.z, 0x4ade80);
         energy = Math.max(0, energy - m.cost);
         if (selectedMat === target.mat) {
           money += m.pay;
@@ -295,47 +462,47 @@ window.addEventListener('mousedown', (e) => {
   }
 });
 
-// Portails
+// --- Portails (ouvert 24h/24 + descente de secours gratuite) ---
 function handleInteract() {
   if (zone === 'sky') {
-    const dist = Math.hypot(player.x - skyPortal.position.x, player.z - skyPortal.position.z);
-    if (dist < 4.5) {
-      const hour = (minutes / 60) % 24;
+    const dist = Math.hypot(player.x - 11, player.z - 10);
+    if (dist < 4.8) {
+      if (energy < 20) {
+        showToast('Trop fatigué ! Attends un peu ici (énergie min 20%).');
+        return;
+      }
       const ticket = tiers[tier].ticket;
-      if (hour < 6 || hour >= 20) {
-        showToast('Portail fermé la nuit (06:00 - 20:00).');
-        return;
+      if (money >= ticket) {
+        money -= ticket;
+        showToast(`Billet payé (-${ticket} €). Bon chantier !`);
+      } else {
+        showToast('Descente de secours gratuite (pas assez d’argent).');
       }
-      if (energy < 50) {
-        showToast('Trop fatigué ! Il faut au moins 50% d’énergie.');
-        return;
-      }
-      if (money < ticket) {
-        showToast(`Billet de descente : ${ticket} € nécessaires.`);
-        return;
-      }
-      money -= ticket;
       zone = 'build';
       skyWorld.visible = false;
       buildWorld.visible = true;
       hotbarEl.classList.remove('hidden');
       scene.background = new THREE.Color(0x0f172a);
-      scene.fog = new THREE.Fog(0x1e293b, 18, 70);
+      scene.fog = new THREE.FogExp2(0x1e293b, 0.022);
       player.x = 1.5; player.y = 1.7; player.z = 4; player.yaw = 0;
       loadBlueprint();
-      showToast(`Descente payée (-${ticket} €). Remplis les blocs fantômes !`);
+      guideTitle.textContent = 'Objectif : Chantier 3D';
+      guideBody.innerHTML = '• Vise un <strong>bloc fantôme</strong><br>• <kbd>Clic Droit</kbd> : Poser le bloc<br>• <kbd>Clic Gauche</kbd> : Casser<br>• <kbd>1-4</kbd> : Changer de matériau<br>• Portail orange <kbd>E</kbd> : Remonter';
       updateUI();
     }
   } else {
     const dist = Math.hypot(player.x - buildPortal.position.x, player.z - buildPortal.position.z);
-    if (dist < 5.0) {
+    if (dist < 5.2) {
       zone = 'sky';
       skyWorld.visible = true;
       buildWorld.visible = false;
       hotbarEl.classList.add('hidden');
-      scene.background = new THREE.Color(0x38bdf8);
-      scene.fog = new THREE.Fog(0x7dd3fc, 22, 95);
+      scene.background = new THREE.Color(0x60a5fa);
+      scene.fog = new THREE.FogExp2(0x93c5fd, 0.015);
       player.x = 0; player.y = 1.7; player.z = 6;
+      spawnCoins();
+      guideTitle.textContent = 'Objectif : Village des Nuages';
+      guideBody.innerHTML = '• Marche vers les <strong>pièces d’or</strong> (+5 €)<br>• Va au <strong>portail bleu</strong> et appuie sur <kbd>E</kbd><br>• Tu récupères de l’énergie ici';
       showToast('Retour au Village des Nuages');
       updateUI();
     }
@@ -383,15 +550,17 @@ function updateUI() {
   const mm = String(Math.floor(minutes % 60)).padStart(2, '0');
   dayClock.textContent = `Jour ${day} • ${hh}:${mm}`;
   promptText.textContent = zone === 'sky'
-    ? `Portail bleu [E] : ${cur.ticket}€ • min 50% Énergie • 06:00-20:00`
-    : 'Vise un bloc fantôme : Clic Droit pour poser • Clic Gauche pour casser • Portail orange [E]';
+    ? `Portail bleu [E] : ouvert 24h/24 (billet ${cur.ticket}€ ou secours gratuit)`
+    : 'Clic Droit : poser • Clic Gauche : casser • Portail orange [E] : remonter';
 }
 
 // --- Boucle principale ---
+let tick = 0;
 function animate() {
   requestAnimationFrame(animate);
+  tick += 0.03;
 
-  minutes += 0.12;
+  minutes += 0.1;
   if (minutes >= 24 * 60) {
     minutes = 0;
     day++;
@@ -403,16 +572,43 @@ function animate() {
   }
   if (toastTimer > 0 && --toastTimer === 0) toastEl.classList.add('hidden');
 
-  // Mouvement PNJ dans le village
+  // Animation pièces & portail
+  skyPortalCore.material.opacity = 0.65 + Math.sin(tick * 2) * 0.18;
+  for (const c of coins) {
+    if (!c.active) continue;
+    c.mesh.rotation.z += 0.05;
+    c.mesh.position.y = 1.05 + Math.sin(tick * 3 + c.x) * 0.12;
+    if (zone === 'sky' && Math.hypot(player.x - c.x, player.z - c.z) < 1.3) {
+      c.active = false;
+      c.mesh.visible = false;
+      money += 5;
+      showToast('+5 € (pièce ramassée)');
+    }
+  }
+
+  // Mouvement PNJ
   for (const n of npcs) {
     n.group.position.z += n.speed * n.dir;
     if (Math.abs(n.group.position.z - n.baseZ) > n.range) n.dir *= -1;
   }
 
+  // Particules
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.mesh.position.x += p.vx;
+    p.mesh.position.y += p.vy;
+    p.mesh.position.z += p.vz;
+    p.vy -= 0.006;
+    if (--p.life <= 0) {
+      buildWorld.remove(p.mesh);
+      particles.splice(i, 1);
+    }
+  }
+
   if (locked) {
     const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
     const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
-    const spd = 0.14;
+    const spd = 0.15;
     if (keys['KeyW'] || keys['KeyZ'] || keys['ArrowUp']) { player.x += forward.x * spd; player.z += forward.z * spd; }
     if (keys['KeyS'] || keys['ArrowDown']) { player.x -= forward.x * spd; player.z -= forward.z * spd; }
     if (keys['KeyA'] || keys['KeyQ'] || keys['ArrowLeft']) { player.x -= right.x * spd; player.z -= right.z * spd; }
@@ -424,7 +620,6 @@ function animate() {
     }
   }
 
-  // Gravité simple + repos sur le village
   player.vy -= 0.01;
   player.y += player.vy;
   if (player.y <= 1.7) {
@@ -434,7 +629,6 @@ function animate() {
     if (zone === 'sky' && energy < 100) energy = Math.min(100, energy + 0.08);
   }
 
-  // Limites des îles
   player.x = Math.max(-15, Math.min(15, player.x));
   player.z = Math.max(-15, Math.min(15, player.z));
 
